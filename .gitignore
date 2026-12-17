@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.keys/
+keys/
+.keys
+*.keypair.json
+payer.json
+id.json
+journal.jsonl
+*.journal.jsonl
+.env
+.env.*
+demo-output/
+.local-validator/
