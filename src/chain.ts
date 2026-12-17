@@ -1,13 +1,12 @@
 import {
   appendTransactionMessageInstructions,
   assertIsTransactionWithBlockhashLifetime,
-  createSolanaRpcSubscriptions,
   createTransactionMessage,
   generateKeyPairSigner,
   getSignatureFromTransaction,
   lamports,
   pipe,
-  sendAndConfirmTransactionFactory,
+  sendTransactionWithoutConfirmingFactory,
   setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash,
   signTransactionMessageWithSigners,
@@ -23,16 +22,7 @@ import {
   getMintToInstruction,
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
-import { createRpc, withBackoff, type SolanaRpc } from "./rpc.js";
-
-function websocketUrl(rpcUrl: string): string {
-  const url = new URL(rpcUrl);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  if (url.port === "8899") {
-    url.port = "8900";
-  }
-  return url.toString();
-}
+import { createRpc, observeSignature, withBackoff, type SolanaRpc } from "./rpc.js";
 
 export async function sendInstructions(
   rpcUrl: string,
@@ -51,12 +41,23 @@ export async function sendInstructions(
   );
   const transaction = await signTransactionMessageWithSigners(message);
   assertIsTransactionWithBlockhashLifetime(transaction);
-  const sendAndConfirm = sendAndConfirmTransactionFactory({
-    rpc,
-    rpcSubscriptions: createSolanaRpcSubscriptions(websocketUrl(rpcUrl)),
-  });
-  await sendAndConfirm(transaction, { commitment: "finalized" });
-  return String(getSignatureFromTransaction(transaction));
+  const signature = String(getSignatureFromTransaction(transaction));
+  const sendTransaction = sendTransactionWithoutConfirmingFactory({ rpc });
+  await withBackoff(() => sendTransaction(transaction, { commitment: "confirmed" }));
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    const observation = await observeSignature(rpc, signature);
+    if (observation.failed) {
+      throw new Error(`instrução on-chain falhou: ${signature}`);
+    }
+    if (observation.finalized) {
+      return signature;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`timeout confirmando ${signature}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
 }
 
 export async function waitForBalance(

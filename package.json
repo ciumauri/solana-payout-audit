@@ -18,7 +18,8 @@
     "test:local": "vitest run tests/local",
     "send": "tsx src/cli.ts send",
     "audit": "tsx src/cli.ts audit",
-    "demo": "tsx src/demo.ts"
+    "demo": "tsx src/demo.ts",
+    "crash-resume": "tsx scripts/crash-resume.ts"
   },
   "dependencies": {
     "@solana-program/memo": "0.16.0",

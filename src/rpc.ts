@@ -3,7 +3,11 @@ import { SUPPORTED_MEMO_PROGRAM_ADDRESSES } from "@solana-program/memo";
 import type { NormalizedTx, SignatureObservation, TokenDelta } from "./types.js";
 
 export const OFFICIAL_DEVNET_RPC = "https://api.devnet.solana.com";
-/** Live genesis hash returned by https://api.devnet.solana.com on 2026-12-17. */
+/**
+ * Canonical public-devnet genesis hash (constant).
+ * `send` compares the RPC `getGenesisHash` response to this value and refuses
+ * any other cluster. There is no bypass flag.
+ */
 export const DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 
 export type SolanaRpc = Rpc<SolanaRpcApi>;
@@ -16,17 +20,39 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function withBackoff<T>(fn: () => Promise<T>, attempts = 6): Promise<T> {
-  let delay = 400;
+function errorText(error: unknown): string {
+  if (error instanceof Error) {
+    const cause =
+      error.cause instanceof Error
+        ? error.cause.message
+        : error.cause != null
+          ? String(error.cause)
+          : "";
+    return `${error.name} ${error.message} ${cause}`;
+  }
+  if (typeof error === "object" && error !== null) {
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return String(error);
+    }
+  }
+  return String(error);
+}
+
+export async function withBackoff<T>(fn: () => Promise<T>, attempts = 10): Promise<T> {
+  let delay = 800;
   let lastError: unknown;
   for (let i = 0; i < attempts; i += 1) {
     try {
       return await fn();
     } catch (error) {
       lastError = error;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorText(error);
       const retryable =
-        /429|503|502|timeout|Too many|rate/i.test(message) ||
+        /429|503|502|timeout|Too many|rate|HTTP error \(429\)|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
+          message,
+        ) ||
         (typeof error === "object" &&
           error !== null &&
           "status" in error &&
@@ -35,7 +61,7 @@ export async function withBackoff<T>(fn: () => Promise<T>, attempts = 6): Promis
         throw error;
       }
       await sleep(delay);
-      delay *= 2;
+      delay = Math.min(delay * 2, 15_000);
     }
   }
   throw lastError;
@@ -50,15 +76,10 @@ export function isLoopbackRpc(url: string): boolean {
   }
 }
 
-export async function assertDevnetGenesis(
-  rpc: SolanaRpc,
-  rpcUrl: string,
-): Promise<string> {
+/** Refuse unless RPC genesis equals the hardcoded public-devnet constant. */
+export async function assertDevnetGenesis(rpc: SolanaRpc): Promise<string> {
   const genesis = String(await withBackoff(() => rpc.getGenesisHash().send()));
   if (genesis === DEVNET_GENESIS_HASH) {
-    return genesis;
-  }
-  if (process.env.SOLANA_PAYOUT_ALLOW_LOCAL === "1" && isLoopbackRpc(rpcUrl)) {
     return genesis;
   }
   throw new Error(

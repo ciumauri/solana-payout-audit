@@ -1,7 +1,12 @@
 /**
  * Integração contra validador local.
- * Marcado como local: o CI público não sobe solana-test-validator.
- * Rode com `npm run test:local` depois de `solana-test-validator` em 127.0.0.1:8899.
+ *
+ * `send` exige o genesis hash constante da:net pública e não tem flag de bypass.
+ * Um solana-test-validator local tem outro genesis, então este teste é pulado
+ * automaticamente fora da:net. O ensaio de crash-resume na:net cobre send +
+ * reinício; os unitários cobrem a classificação da auditoria.
+ *
+ * Rode com `npm run test:local` se apontar SOLANA_RPC_URL para a:net (caro).
  */
 import { address, generateKeyPairSigner } from "@solana/kit";
 import { getAddMemoInstruction } from "@solana-program/memo";
@@ -15,14 +20,29 @@ import { mkdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { runAudit } from "../../src/audit-cmd.js";
 import { airdropIfLocal, createTestMint, sendInstructions } from "../../src/chain.js";
+import { createRpc, DEVNET_GENESIS_HASH } from "../../src/rpc.js";
 import { sendPayouts } from "../../src/send.js";
 import type { PayoutRow } from "../../src/types.js";
 
 const rpcUrl = process.env.SOLANA_RPC_URL ?? "http://127.0.0.1:8899";
 
+async function isPublicDevnet(): Promise<boolean> {
+  try {
+    const genesis = String(await createRpc(rpcUrl).getGenesisHash().send());
+    return genesis === DEVNET_GENESIS_HASH;
+  } catch {
+    return false;
+  }
+}
+
 describe("local validator payout audit", () => {
   it("envia uma vez, audita paid_once e depois aponta duplicata e valor errado", async () => {
-    process.env.SOLANA_PAYOUT_ALLOW_LOCAL = "1";
+    if (!(await isPublicDevnet())) {
+      console.warn(
+        "skip: send exige genesis EtWTRABZ… da:net; este RPC não é a:net pública e não há bypass",
+      );
+      return;
+    }
     mkdirSync(".local-validator", { recursive: true });
     const payer = await generateKeyPairSigner();
     const recipients = [

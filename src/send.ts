@@ -4,11 +4,10 @@ import {
   appendTransactionMessageInstructions,
   assertIsTransactionWithBlockhashLifetime,
   createKeyPairSignerFromBytes,
-  createSolanaRpcSubscriptions,
   createTransactionMessage,
   getSignatureFromTransaction,
   pipe,
-  sendAndConfirmTransactionFactory,
+  sendTransactionWithoutConfirmingFactory,
   setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash,
   signTransactionMessageWithSigners,
@@ -40,15 +39,6 @@ export type SendResult = {
   action: "skipped_confirmed" | "confirmed" | "pending" | "resent" | "sent";
   signature: string | null;
 };
-
-function websocketUrl(rpcUrl: string): string {
-  const url = new URL(rpcUrl);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  if (url.port === "8899") {
-    url.port = "8900";
-  }
-  return url.toString();
-}
 
 export async function loadPayerFromEnv(): Promise<KeyPairSigner> {
   const path = process.env.PAYER_KEYPAIR_PATH;
@@ -86,7 +76,7 @@ async function confirmSignature(
 
 async function buildAndSign(rpc: SolanaRpc, payer: KeyPairSigner, row: PayoutRow) {
   const mintAddress = address(row.mint);
-  const mint = await fetchMint(rpc, mintAddress);
+  const mint = await withBackoff(() => fetchMint(rpc, mintAddress));
   const [sourceAta] = await findAssociatedTokenPda({
     mint: mintAddress,
     owner: payer.address,
@@ -133,19 +123,15 @@ async function buildAndSign(rpc: SolanaRpc, payer: KeyPairSigner, row: PayoutRow
 
 async function broadcast(
   rpc: SolanaRpc,
-  rpcUrl: string,
   transaction: Awaited<ReturnType<typeof buildAndSign>>["transaction"],
 ): Promise<void> {
-  const sendAndConfirm = sendAndConfirmTransactionFactory({
-    rpc,
-    rpcSubscriptions: createSolanaRpcSubscriptions(websocketUrl(rpcUrl)),
-  });
-  await sendAndConfirm(transaction, { commitment: "finalized" });
+  // HTTP only — public RPCs often 429 WebSocket subscription fans.
+  const sendTransaction = sendTransactionWithoutConfirmingFactory({ rpc });
+  await withBackoff(() => sendTransaction(transaction, { commitment: "confirmed" }));
 }
 
 async function sendFresh(
   rpc: SolanaRpc,
-  rpcUrl: string,
   journal: Journal,
   payer: KeyPairSigner,
   row: PayoutRow,
@@ -159,19 +145,42 @@ async function sendFresh(
     lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
   });
   try {
-    await broadcast(rpc, rpcUrl, signed.transaction);
-    journal.append("confirmed", {
+    await broadcast(rpc, signed.transaction);
+    const resolution = await confirmSignature(
+      rpc,
+      signed.signature,
+      signed.lastValidBlockHeight,
+    );
+    if (resolution === "confirmed") {
+      journal.append("confirmed", {
+        runId: row.runId,
+        rowId: row.rowId,
+        signature: signed.signature,
+        lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
+      });
+      return {
+        runId: row.runId,
+        rowId: row.rowId,
+        action: resent ? "resent" : "sent",
+        signature: signed.signature,
+      };
+    }
+    if (resolution === "pending") {
+      return {
+        runId: row.runId,
+        rowId: row.rowId,
+        action: "pending",
+        signature: signed.signature,
+      };
+    }
+    journal.append(resolution === "failed" ? "failed" : "expired", {
       runId: row.runId,
       rowId: row.rowId,
       signature: signed.signature,
       lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
+      error: `broadcast resolution ${resolution}`,
     });
-    return {
-      runId: row.runId,
-      rowId: row.rowId,
-      action: resent ? "resent" : "sent",
-      signature: signed.signature,
-    };
+    throw new Error(`send não confirmou: ${resolution}`);
   } catch (error) {
     const resolution = await confirmSignature(
       rpc,
@@ -218,7 +227,7 @@ export async function sendPayouts(options: {
   payer: KeyPairSigner;
 }): Promise<SendResult[]> {
   const rpc = createRpc(options.rpcUrl);
-  await assertDevnetGenesis(rpc, options.rpcUrl);
+  await assertDevnetGenesis(rpc);
   const journal = new Journal(options.journalPath);
   const results: SendResult[] = [];
 
@@ -270,16 +279,9 @@ export async function sendPayouts(options: {
       });
     }
 
-    results.push(
-      await sendFresh(
-        rpc,
-        options.rpcUrl,
-        journal,
-        options.payer,
-        row,
-        Boolean(last),
-      ),
-    );
+    results.push(await sendFresh(rpc, journal, options.payer, row, Boolean(last)));
+    // Pausa curta entre linhas no RPC público (evita 429 em rajada).
+    await new Promise((resolve) => setTimeout(resolve, 400));
   }
   return results;
 }

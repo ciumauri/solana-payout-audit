@@ -39,9 +39,11 @@ payroll-42,1,Recipient...,Mint...,1000000
 
 Valores sempre em unidades-base inteiras (`BigInt`). Endereço inválido, valor ≤ 0 ou `(run_id,row_id)` repetido derrubam o arquivo inteiro antes de qualquer envio. Cada pagamento leva memo on-chain `"<run_id>/<row_id>"`.
 
-`send` só roda se o genesis hash do RPC for o da **devnet** pública (`EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`). Sem flag para contornar. Testes locais usam `SOLANA_PAYOUT_ALLOW_LOCAL=1` apenas em loopback.
+`send` só roda se o RPC devolver exatamente o genesis hash **hardcoded** da devnet pública (`EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` em `DEVNET_GENESIS_HASH`). Qualquer outro hash (mainnet, local, etc.) é recusado. Não há flag para contornar. Teste unitário cobre RPC que devolve outro hash.
 
 `audit` é só leitura, em qualquer rede: CSV + endereço do pagador, sem chave e sem journal. Sai com código ≠ 0 se alguma linha não estiver `paid_once`.
+
+**Saldo de teste:** o airdrop do RPC público da devnet está fechado (`410`). Obtenha SOL de devnet por qualquer faucet (ou validador local) e coloque a chave do pagador em `PAYER_KEYPAIR_PATH`. O script de demo/crash **não** depende de um faucet específico.
 
 ### Regra de expiração
 
@@ -64,6 +66,32 @@ demo-1797539953180	r3	paid_once	4cGX9YKeVTbqkzG65GgHBvzD1FR5dvqBPc3SvH4iVtQ1oNBh
 extras: none
 ok	true
 ```
+
+### Ensaio crash-resume (devnet pública, 2026-12-17)
+
+CSV de 20 linhas; `send` filho morto com `kill -9` logo após o primeiro `confirmed` no journal; `send` de novo até o fim; `audit`.
+
+```text
+--- kill -9 pid=577317 after first confirmed ---
+--- child exited code=null signal=SIGKILL killed=true ---
+--- journal at crash ---
+{"ts":"2026-12-17T20:56:27.796Z","event":"intent","runId":"crash-1797540986202","rowId":"1","signature":"5r9WG82jRHNB3FZv7UQEqgRneXj8bVEfM3uuasEsby91H5dXoBgzuQsttbtn4X4ABZgJPZhVQ1sbBok1toKJUQ29","lastValidBlockHeight":"521178650"}
+{"ts":"2026-12-17T20:56:29.417Z","event":"confirmed","runId":"crash-1797540986202","rowId":"1","signature":"5r9WG82jRHNB3FZv7UQEqgRneXj8bVEfM3uuasEsby91H5dXoBgzuQsttbtn4X4ABZgJPZhVQ1sbBok1toKJUQ29","lastValidBlockHeight":"521178650"}
+confirmed rows at crash: 1
+open intents without confirmed: 0 -> -
+--- resume send ---
+crash-1797540986202/1	skipped_confirmed	5r9WG82jRHNB3FZv7UQEqgRneXj8bVEfM3uuasEsby91H5dXoBgzuQsttbtn4X4ABZgJPZhVQ1sbBok1toKJUQ29
+crash-1797540986202/2	sent	45dQjTb7So6H1YqcZwPSeey7KSEkZv5i72SjN9aT2N3BppyYvUgYgECDrwLvXKzxRBvSK2hoFXFCYLhTKgu2kUvt
+… (linhas 3–19 omitted) …
+crash-1797540986202/20	sent	2nSsR8GyGf377QgBdtonsEGnuKDgAbnQMbgZeTRtsGHeZ1WGo9jrdWWJNWjhXop4Xps7MFugRajG2d7jh7asXNKC
+--- audit ---
+… 20× paid_once …
+extras: none
+ok	true
+PASS crash-resume: 20 paid_once, extras none
+```
+
+Rodar de novo: `PAYER_KEYPAIR_PATH=… npm run crash-resume` (requer SOL de devnet na carteira do pagador).
 
 ### Limitações
 
@@ -98,7 +126,7 @@ Links oficiais usados antes de escrever o código:
 - Clusters / faucet: https://solana.com/docs/references/clusters e https://solana.com/developers/guides/getstarted/solana-token-airdrop-and-faucets
 - Memo atual (v4): `Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH` via `@solana-program/memo` / https://idl.solana.com/docs
 
-**O que mudou em relação a algumas expectativas antigas:** o SDK recomendado para código novo é `@solana/kit` (não web3.js 1.x). O airdrop RPC público da devnet está fechado (`410`; use faucet / agent faucet / validador local). O exemplo de `getGenesisHash` na documentação mostra `GH7ome3…`, mas o cluster vivo `https://api.devnet.solana.com` devolveu `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` — o guard do `send` segue o valor vivo. Memo para envio usa o programa v4; a auditoria aceita v1/v3/v4.
+**O que mudou em relação a algumas expectativas antigas:** o SDK recomendado para código novo é `@solana/kit` (não web3.js 1.x). O airdrop RPC público da devnet está fechado (`410`; obtenha SOL de devnet por qualquer faucet). O exemplo de `getGenesisHash` em algumas docs mostra `GH7ome3…`; a constante no código é o genesis da devnet pública `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`, comparado com o que o RPC devolve. Memo para envio usa o programa v4 (`Memo4c2pN8afCj…`, SPL Memo); a auditoria aceita v1/v3/v4.
 
 ### Testes
 
@@ -134,9 +162,11 @@ npm run audit -- --csv payouts.csv --payer <PAYER_ADDRESS> --json audit.json
 
 Amounts are always integer base units (`BigInt`). Invalid address, non-positive amount, or duplicate `(run_id,row_id)` reject the whole file before any send. Each payment carries on-chain memo `"<run_id>/<row_id>"`.
 
-`send` refuses to run unless the RPC genesis hash is public **devnet**. No bypass flag. Local tests may set `SOLANA_PAYOUT_ALLOW_LOCAL=1` on loopback only.
+`send` refuses unless the RPC returns the hardcoded public-devnet genesis (`DEVNET_GENESIS_HASH`). No bypass flag. Unit tests cover a wrong-hash refusal.
 
 `audit` is read-only on any network: CSV + payer address, no key, no journal. Non-zero exit if any row is not `paid_once`.
+
+**Test SOL:** public RPC airdrop is closed. Get devnet SOL from any faucet (or a local validator); demos do not hard-depend on a particular faucet URL.
 
 ### Expiry rule
 
@@ -144,7 +174,7 @@ Before signing, the journal writes `intent` with the signature and `lastValidBlo
 
 ### Demo (public devnet, 2026-12-17)
 
-Same output and explorer links as in the Portuguese section above.
+Same output and explorer links as in the Portuguese section above. Crash-resume drill (20 rows, kill -9 after first journal `confirmed`, resume, audit → 20× `paid_once`) is documented there too.
 
 ### Limitations
 
@@ -158,4 +188,4 @@ Same output and explorer links as in the Portuguese section above.
 
 ### Versions & docs consulted
 
-Same table and links as above. Notable doc deltas: prefer `@solana/kit`; public RPC airdrop is closed on devnet; live genesis hash for `api.devnet.solana.com` is `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` (docs sample differs); send with Memo v4, audit against all supported memo program IDs.
+Same table and links as above. Notable doc deltas: prefer `@solana/kit`; public RPC airdrop is closed on devnet (use any faucet); `DEVNET_GENESIS_HASH` is the hardcoded public-devnet constant compared to RPC `getGenesisHash`; send with Memo v4, audit against all supported memo program IDs.
