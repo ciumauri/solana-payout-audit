@@ -87,6 +87,37 @@ export async function assertDevnetGenesis(rpc: SolanaRpc): Promise<string> {
   );
 }
 
+/**
+ * Test-only pauses for crash drills (open-intent windows).
+ * Env:
+ * - SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS — after journal `intent`, before broadcast
+ * - SOLANA_PAYOUT_TEST_PAUSE_AFTER_SEND_MS — after broadcast, before journal `confirmed`
+ * Refused unless RPC genesis is the hardcoded public-devnet constant.
+ */
+export async function maybeTestPause(
+  rpc: SolanaRpc,
+  which: "after_intent" | "after_send",
+): Promise<void> {
+  const envKey =
+    which === "after_intent"
+      ? "SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS"
+      : "SOLANA_PAYOUT_TEST_PAUSE_AFTER_SEND_MS";
+  const raw = process.env[envKey];
+  if (raw === undefined || raw === "") {
+    return;
+  }
+  const ms = Number(raw);
+  if (!Number.isFinite(ms) || ms < 0) {
+    throw new Error(`${envKey} deve ser um número >= 0`);
+  }
+  if (ms === 0) {
+    return;
+  }
+  await assertDevnetGenesis(rpc);
+  console.error(`[test-pause] ${envKey}=${ms} (somente:net)`);
+  await sleep(ms);
+}
+
 export async function observeSignature(
   rpc: SolanaRpc,
   signature: string,

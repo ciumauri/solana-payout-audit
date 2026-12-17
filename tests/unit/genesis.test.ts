@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { assertDevnetGenesis, DEVNET_GENESIS_HASH } from "../../src/rpc.js";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  assertDevnetGenesis,
+  DEVNET_GENESIS_HASH,
+  maybeTestPause,
+} from "../../src/rpc.js";
 
 function rpcWithGenesis(hash: string) {
   return {
@@ -32,5 +36,30 @@ describe("assertDevnetGenesis", () => {
       /send recusado/,
     );
     delete process.env.SOLANA_PAYOUT_ALLOW_LOCAL;
+  });
+});
+
+describe("maybeTestPause", () => {
+  afterEach(() => {
+    delete process.env.SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS;
+    delete process.env.SOLANA_PAYOUT_TEST_PAUSE_AFTER_SEND_MS;
+  });
+
+  it("recusa pausa de teste fora da:net", async () => {
+    process.env.SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS = "10";
+    const mainnet = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    await expect(maybeTestPause(rpcWithGenesis(mainnet), "after_intent")).rejects.toThrow(
+      /send recusado/,
+    );
+  });
+
+  it("aceita pausa zero ou ausente sem checar rede", async () => {
+    await expect(maybeTestPause(rpcWithGenesis("anything"), "after_intent")).resolves.toBe(
+      undefined,
+    );
+    process.env.SOLANA_PAYOUT_TEST_PAUSE_AFTER_SEND_MS = "0";
+    await expect(maybeTestPause(rpcWithGenesis("anything"), "after_send")).resolves.toBe(
+      undefined,
+    );
   });
 });

@@ -19,7 +19,8 @@
     "send": "tsx src/cli.ts send",
     "audit": "tsx src/cli.ts audit",
     "demo": "tsx src/demo.ts",
-    "crash-resume": "tsx scripts/crash-resume.ts"
+    "crash-resume": "tsx scripts/crash-resume.ts",
+    "crash-open-intent": "tsx scripts/crash-open-intent.ts"
   },
   "dependencies": {
     "@solana-program/memo": "0.16.0",

@@ -27,6 +27,7 @@ import { Journal } from "./journal.js";
 import {
   assertDevnetGenesis,
   createRpc,
+  maybeTestPause,
   observeSignature,
   withBackoff,
   type SolanaRpc,
@@ -145,7 +146,9 @@ async function sendFresh(
     lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
   });
   try {
+    await maybeTestPause(rpc, "after_intent");
     await broadcast(rpc, signed.transaction);
+    await maybeTestPause(rpc, "after_send");
     const resolution = await confirmSignature(
       rpc,
       signed.signature,

@@ -67,31 +67,50 @@ extras: none
 ok	true
 ```
 
-### Ensaio crash-resume (devnet pública, 2026-12-17)
+### Ensaio: queda com intent aberto (devnet pública, 2026-12-17)
 
-CSV de 20 linhas; `send` filho morto com `kill -9` logo após o primeiro `confirmed` no journal; `send` de novo até o fim; `audit`.
+CSV de 20 linhas; `kill -9` no instante em que o journal tem `intent` sem `confirmed`; resume até zerar pendentes; `audit`. Pausas de teste (só:net) abrem a janela:
+
+- `SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS` — após gravar `intent`, antes do broadcast
+- `SOLANA_PAYOUT_TEST_PAUSE_AFTER_SEND_MS` — após o broadcast, antes de gravar `confirmed`
+
+Recusadas se o RPC não for a:net pública (`assertDevnetGenesis`). Uso: `PAYER_KEYPAIR_PATH=… npm run crash-open-intent`.
+
+#### Corte A — antes do envio (`PAUSE_AFTER_INTENT=7000`)
 
 ```text
---- kill -9 pid=577317 after first confirmed ---
---- child exited code=null signal=SIGKILL killed=true ---
 --- journal at crash ---
-{"ts":"2026-12-17T20:56:27.796Z","event":"intent","runId":"crash-1797540986202","rowId":"1","signature":"5r9WG82jRHNB3FZv7UQEqgRneXj8bVEfM3uuasEsby91H5dXoBgzuQsttbtn4X4ABZgJPZhVQ1sbBok1toKJUQ29","lastValidBlockHeight":"521178650"}
-{"ts":"2026-12-17T20:56:29.417Z","event":"confirmed","runId":"crash-1797540986202","rowId":"1","signature":"5r9WG82jRHNB3FZv7UQEqgRneXj8bVEfM3uuasEsby91H5dXoBgzuQsttbtn4X4ABZgJPZhVQ1sbBok1toKJUQ29","lastValidBlockHeight":"521178650"}
-confirmed rows at crash: 1
-open intents without confirmed: 0 -> -
---- resume send ---
-crash-1797540986202/1	skipped_confirmed	5r9WG82jRHNB3FZv7UQEqgRneXj8bVEfM3uuasEsby91H5dXoBgzuQsttbtn4X4ABZgJPZhVQ1sbBok1toKJUQ29
-crash-1797540986202/2	sent	45dQjTb7So6H1YqcZwPSeey7KSEkZv5i72SjN9aT2N3BppyYvUgYgECDrwLvXKzxRBvSK2hoFXFCYLhTKgu2kUvt
-… (linhas 3–19 omitted) …
-crash-1797540986202/20	sent	2nSsR8GyGf377QgBdtonsEGnuKDgAbnQMbgZeTRtsGHeZ1WGo9jrdWWJNWjhXop4Xps7MFugRajG2d7jh7asXNKC
+{"ts":"2026-12-17T21:13:26.288Z","event":"intent","runId":"before_send-1797542005005","rowId":"1","signature":"KHB6ZSzxjY1JuqWjy1dqR4uyEHsuZm7uLNN6Ydex5zQtY9jgbbBYpznSC5qgyytAyqgC3zggbViHfMBRfr3Djge","lastValidBlockHeight":"521182824"}
+open_intents=1
+confirmed_at_crash=0
+--- open-row decisions ---
+row 1: first non-skip action=resent sig=4uMvY8a9WiWhe9DdaYUnH8yt7Usip1yZ3EK53tUdevAyBvKGJ2QtX2nqKGZtTxMA95Ehv8eou87zxssRTsE9QBJM roundMs=85250
+resume_total_ms=85342
+round_1=1:resent,2:sent,…,20:sent
 --- audit ---
-… 20× paid_once …
-extras: none
-ok	true
-PASS crash-resume: 20 paid_once, extras none
+20× paid_once · extras: none · ok true
+PASS before_send
 ```
 
-Rodar de novo: `PAYER_KEYPAIR_PATH=… npm run crash-resume` (requer SOL de devnet na carteira do pagador).
+Decisão na linha aberta: assinatura do intent **não** estava na rede e o blockhash já tinha expirado → `expired` + **reenvio com transação nova** (`resent`). Sem duplicata.
+
+#### Corte B — depois do envio (`PAUSE_AFTER_SEND=7000`)
+
+```text
+--- journal at crash ---
+{"ts":"2026-12-17T21:18:55.750Z","event":"intent","runId":"after_send-1797542334384","rowId":"1","signature":"4wwTn9x9d39rzCV4xNPYWBnyBZvvsm1EksZuHYt1skcPoVJjZSsr11YzXU5KwzCRArMjziuZayaVbVCjN8hoX1Am","lastValidBlockHeight":"521184170"}
+open_intents=1
+confirmed_at_crash=0
+--- open-row decisions ---
+row 1: first non-skip action=confirmed sig=4wwTn9x9d39rzCV4xNPYWBnyBZvvsm1EksZuHYt1skcPoVJjZSsr11YzXU5KwzCRArMjziuZayaVbVCjN8hoX1Am roundMs=49162
+resume_total_ms=49163
+round_1=1:confirmed,2:sent,…,20:sent
+--- audit ---
+20× paid_once · extras: none · ok true
+PASS after_send
+```
+
+Decisão na linha aberta: mesma assinatura **encontrada e finalizada** on-chain → journal `confirmed` **sem reenviar**.
 
 ### Limitações
 
@@ -172,9 +191,9 @@ Amounts are always integer base units (`BigInt`). Invalid address, non-positive 
 
 Before signing, the journal writes `intent` with the signature and `lastValidBlockHeight` from `getLatestBlockhash`. If the process dies and `send` sees an open `intent`, it does **not** resend: it checks signature status; if finalized, writes `confirmed`; if not found and `getBlockHeight() > lastValidBlockHeight`, writes `expired` and only then builds a new transaction; if not found while the blockhash is still valid, the row stays pending. Running `send` twice on the same CSV (or crashing mid-run and retrying) does not double-pay.
 
-### Demo (public devnet, 2026-12-17)
+### Demo (public:net, 2026-12-17)
 
-Same output and explorer links as in the Portuguese section above. Crash-resume drill (20 rows, kill -9 after first journal `confirmed`, resume, audit → 20× `paid_once`) is documented there too.
+Same output and explorer links as in the Portuguese section above. Open-intent crash drills (kill -9 with journal `intent` and no `confirmed`; before-broadcast → `resent`; after-broadcast → `confirmed` without resend; both audit to 20× `paid_once`) are documented there, including test-only pause env vars refused off:net.
 
 ### Limitations
 
