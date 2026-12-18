@@ -22,7 +22,10 @@ import {
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
 import { memoFor } from "./csv.js";
-import { resolveIntent } from "./core/expiry.js";
+import {
+  DEFAULT_EXPIRY_MARGIN_BLOCKS,
+  resolveIntent,
+} from "./core/expiry.js";
 import { indexPayerMemoPayments } from "./core/onchain.js";
 import { Journal } from "./journal.js";
 import {
@@ -61,22 +64,45 @@ export async function loadPayerFromEnv(): Promise<KeyPairSigner> {
   return createKeyPairSignerFromBytes(Uint8Array.from(raw as number[]));
 }
 
+function expiryMarginBlocks(): bigint {
+  const raw = process.env.SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS;
+  if (raw === undefined || raw === "") {
+    return DEFAULT_EXPIRY_MARGIN_BLOCKS;
+  }
+  const value = BigInt(raw);
+  if (value < 0n) {
+    throw new Error("SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS deve ser >= 0");
+  }
+  return value;
+}
+
 async function confirmSignature(
   rpc: SolanaRpc,
   signature: string,
   lastValidBlockHeight: bigint,
 ): Promise<"confirmed" | "failed" | "expired" | "pending"> {
   const started = Date.now();
+  const margin = expiryMarginBlocks();
+  let consecutiveNotFound = 0;
   for (;;) {
-    const observation = await observeSignature(rpc, signature);
+    // Altura finalizada ANTES do status — evita expirar com nó atrasado no status.
     const height = BigInt(
       await withBackoff(() => rpc.getBlockHeight({ commitment: "finalized" }).send()),
     );
-    const resolution = resolveIntent(observation, height, lastValidBlockHeight);
+    const observation = await observeSignature(rpc, signature);
+    if (!observation.found) {
+      consecutiveNotFound += 1;
+    } else {
+      consecutiveNotFound = 0;
+    }
+    const resolution = resolveIntent(observation, height, lastValidBlockHeight, {
+      marginBlocks: margin,
+      consecutiveNotFound,
+    });
     if (resolution !== "pending") {
       return resolution;
     }
-    if (Date.now() - started > 45_000) {
+    if (Date.now() - started > 90_000) {
       return "pending";
     }
     await new Promise((resolve) => setTimeout(resolve, 800));
