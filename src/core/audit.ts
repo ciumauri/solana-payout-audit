@@ -7,6 +7,7 @@ import type {
   RowAudit,
   TokenDelta,
 } from "../types.js";
+import { payerDebitedMint } from "./onchain.js";
 
 function matchingMemos(tx: NormalizedTx, memo: string): boolean {
   return tx.memos.includes(memo);
@@ -26,6 +27,11 @@ function creditForOwnerMint(
 
 function positiveCredits(deltas: TokenDelta[]): TokenDelta[] {
   return deltas.filter((delta) => delta.delta > 0n);
+}
+
+/** Row match: memo + payer debit on the row mint. */
+function matchesRow(tx: NormalizedTx, row: PayoutRow, payer: string, memo: string): boolean {
+  return matchingMemos(tx, memo) && payerDebitedMint(tx, payer, row.mint);
 }
 
 function classifyPaidTx(row: PayoutRow, tx: NormalizedTx): RowAudit {
@@ -105,12 +111,13 @@ export function auditPayouts(
   payer: string,
 ): AuditReport {
   const csvMemos = new Set(rows.map((row) => memoFor(row)));
+  const memoToMint = new Map(rows.map((row) => [memoFor(row), row.mint] as const));
   const runIds = new Set(rows.map((row) => row.runId));
   const rowAudits: RowAudit[] = [];
 
   for (const row of rows) {
     const memo = memoFor(row);
-    const matches = transactions.filter((tx) => matchingMemos(tx, memo));
+    const matches = transactions.filter((tx) => matchesRow(tx, row, payer, memo));
     const finalizedOk = matches.filter((tx) => tx.finalized && !tx.failed);
     const pending = matches.filter((tx) => !tx.finalized && !tx.failed);
     const expectedAmount = row.amountBaseUnits.toString();
@@ -171,26 +178,54 @@ export function auditPayouts(
   }
 
   const extras: ExtraTransfer[] = [];
+  const seenExtra = new Set<string>();
   for (const tx of transactions) {
     if (!tx.finalized || tx.failed) {
       continue;
     }
-    const payerDebits = tx.tokenDeltas.filter((delta) => delta.delta < 0n);
+
+    // Memo of a CSV row without a debit from the payer → spoof, not a row match.
+    for (const memo of tx.memos) {
+      const mint = memoToMint.get(memo);
+      if (mint && !payerDebitedMint(tx, payer, mint)) {
+        const key = `${tx.signature}:memo_not_from_payer:${memo}`;
+        if (!seenExtra.has(key)) {
+          seenExtra.add(key);
+          extras.push({
+            signature: tx.signature,
+            memo,
+            reason: "memo_not_from_payer",
+          });
+        }
+      }
+    }
+
+    const payerDebits = tx.tokenDeltas.filter(
+      (delta) => delta.owner === payer && delta.delta < 0n,
+    );
     if (payerDebits.length === 0) {
       continue;
     }
     if (tx.memos.length === 0) {
-      extras.push({ signature: tx.signature, memo: null, reason: "no_memo" });
+      const key = `${tx.signature}:no_memo`;
+      if (!seenExtra.has(key)) {
+        seenExtra.add(key);
+        extras.push({ signature: tx.signature, memo: null, reason: "no_memo" });
+      }
       continue;
     }
     for (const memo of tx.memos) {
       const runId = memo.split("/")[0] ?? "";
       if (runIds.has(runId) && !csvMemos.has(memo)) {
-        extras.push({
-          signature: tx.signature,
-          memo,
-          reason: "run_id_not_in_csv",
-        });
+        const key = `${tx.signature}:run_id_not_in_csv:${memo}`;
+        if (!seenExtra.has(key)) {
+          seenExtra.add(key);
+          extras.push({
+            signature: tx.signature,
+            memo,
+            reason: "run_id_not_in_csv",
+          });
+        }
       }
     }
   }

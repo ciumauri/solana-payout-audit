@@ -47,7 +47,7 @@ export type RowAudit = {
 export type ExtraTransfer = {
   signature: string;
   memo: string | null;
-  reason: "run_id_not_in_csv" | "no_memo";
+  reason: "run_id_not_in_csv" | "no_memo" | "memo_not_from_payer";
 };
 
 export type AuditReport = {

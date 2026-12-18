@@ -148,4 +148,43 @@ describe("auditPayouts", () => {
       { signature: "sig-nomemo", memo: null, reason: "no_memo" },
     ]);
   });
+
+  it("memo de terceiro sem débito do pagador não marca duplicated; vai a extras", () => {
+    const legitimate = tx({ signature: "sig-ok" });
+    const spoof = tx({
+      signature: "sig-spoof",
+      tokenDeltas: [
+        { owner: bob, mint, delta: -100n },
+        { owner: alice, mint, delta: 100n },
+      ],
+    });
+    const report = auditPayouts([row], [legitimate, spoof], payer);
+    expect(report.rows[0]?.status).toBe("paid_once");
+    expect(report.rows[0]?.signatures).toEqual(["sig-ok"]);
+    expect(report.extras).toContainEqual({
+      signature: "sig-spoof",
+      memo: "run/1",
+      reason: "memo_not_from_payer",
+    });
+    expect(report.ok).toBe(true);
+  });
+
+  it("extras só consideram débito do próprio pagador", () => {
+    const report = auditPayouts(
+      [row],
+      [
+        tx({ signature: "sig-ok" }),
+        tx({
+          signature: "sig-other-wallet",
+          memos: [],
+          tokenDeltas: [
+            { owner: bob, mint, delta: -7n },
+            { owner: alice, mint, delta: 7n },
+          ],
+        }),
+      ],
+      payer,
+    );
+    expect(report.extras.find((e) => e.signature === "sig-other-wallet")).toBeUndefined();
+  });
 });
