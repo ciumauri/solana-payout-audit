@@ -32,7 +32,7 @@ import { FileLock } from "./lock.js";
 import {
   assertDevnetGenesis,
   createRpc,
-  loadNormalizedHistory,
+  loadSendIdempotencyHistory,
   maybeTestPause,
   observeSignature,
   withBackoff,
@@ -272,7 +272,7 @@ async function sendPayoutsLocked(
 ): Promise<SendResult[]> {
   const journal = new Journal(options.journalPath);
   // Uma consulta de histórico por rodada — idempotência sem depender do journal.
-  const history = await loadNormalizedHistory(rpc, options.payer.address);
+  const history = await loadSendIdempotencyHistory(rpc, options.payer.address);
   const onChainByMemo = indexPayerMemoPayments(
     history,
     options.rows,

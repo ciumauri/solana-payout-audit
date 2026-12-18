@@ -300,11 +300,75 @@ export function tokenDeltasFromMeta(tx: JsonParsedTx): TokenDelta[] {
   return deltas;
 }
 
+async function normalizeSignatureItem(
+  rpc: SolanaRpc,
+  item: {
+    signature: string;
+    confirmationStatus?: string | null;
+    err: unknown;
+    slot: bigint;
+    blockTime?: number | null;
+  },
+): Promise<NormalizedTx> {
+  const raw = await withBackoff(() =>
+    rpc
+      .getTransaction(item.signature as never, {
+        commitment: "finalized",
+        encoding: "jsonParsed",
+        maxSupportedTransactionVersion: 1,
+      })
+      .send(),
+  );
+  if (!raw) {
+    const confirmed = await withBackoff(() =>
+      rpc
+        .getTransaction(item.signature as never, {
+          commitment: "confirmed",
+          encoding: "jsonParsed",
+          maxSupportedTransactionVersion: 1,
+        })
+        .send(),
+    );
+    if (confirmed) {
+      const parsed = confirmed as unknown as JsonParsedTx;
+      return {
+        signature: item.signature,
+        finalized: false,
+        failed: parsed.meta?.err != null,
+        memos: extractMemos(parsed),
+        tokenDeltas: tokenDeltasFromMeta(parsed),
+        slot: parsed.slot === undefined ? item.slot : BigInt(parsed.slot),
+        blockTime: parsed.blockTime ?? item.blockTime ?? null,
+      };
+    }
+    return {
+      signature: item.signature,
+      finalized: item.confirmationStatus === "finalized",
+      failed: item.err !== null,
+      memos: [],
+      tokenDeltas: [],
+      slot: item.slot,
+      blockTime: item.blockTime ?? null,
+    };
+  }
+  const parsed = raw as unknown as JsonParsedTx;
+  return {
+    signature: item.signature,
+    finalized: true,
+    failed: parsed.meta?.err != null,
+    memos: extractMemos(parsed),
+    tokenDeltas: tokenDeltasFromMeta(parsed),
+    slot: parsed.slot === undefined ? item.slot : BigInt(parsed.slot),
+    blockTime: parsed.blockTime ?? item.blockTime ?? null,
+  };
+}
+
 export async function loadNormalizedHistory(
   rpc: SolanaRpc,
   payer: string,
-  options?: { fromSlot?: bigint; toSlot?: bigint },
+  options?: { fromSlot?: bigint; toSlot?: bigint; maxSignatures?: number },
 ): Promise<NormalizedTx[]> {
+  const maxSignatures = options?.maxSignatures;
   const signatures: Array<{
     signature: string;
     confirmationStatus?: string | null;
@@ -314,11 +378,15 @@ export async function loadNormalizedHistory(
   }> = [];
   let before: string | undefined;
   for (;;) {
+    const pageLimit = Math.min(
+      1000,
+      maxSignatures === undefined ? 1000 : Math.max(1, maxSignatures - signatures.length),
+    );
     const page = await withBackoff(() =>
       rpc
         .getSignaturesForAddress(payer as never, {
           commitment: "confirmed",
-          limit: 1000,
+          limit: pageLimit,
           ...(before ? { before: before as never } : {}),
         })
         .send(),
@@ -336,7 +404,10 @@ export async function loadNormalizedHistory(
       });
     }
     before = String(page[page.length - 1]?.signature ?? "");
-    if (page.length < 1000) {
+    if (page.length < pageLimit) {
+      break;
+    }
+    if (maxSignatures !== undefined && signatures.length >= maxSignatures) {
       break;
     }
   }
@@ -349,61 +420,15 @@ export async function loadNormalizedHistory(
     if (options?.toSlot !== undefined && item.slot > options.toSlot) {
       continue;
     }
-    const raw = await withBackoff(() =>
-      rpc
-        .getTransaction(item.signature as never, {
-          commitment: "finalized",
-          encoding: "jsonParsed",
-          maxSupportedTransactionVersion: 1,
-        })
-        .send(),
-    );
-    if (!raw) {
-      const confirmed = await withBackoff(() =>
-        rpc
-          .getTransaction(item.signature as never, {
-            commitment: "confirmed",
-            encoding: "jsonParsed",
-            maxSupportedTransactionVersion: 1,
-          })
-          .send(),
-      );
-      if (confirmed) {
-        const parsed = confirmed as unknown as JsonParsedTx;
-        txs.push({
-          signature: item.signature,
-          finalized: false,
-          failed: parsed.meta?.err != null,
-          memos: extractMemos(parsed),
-          tokenDeltas: tokenDeltasFromMeta(parsed),
-          slot: parsed.slot === undefined ? item.slot : BigInt(parsed.slot),
-          blockTime: parsed.blockTime ?? item.blockTime ?? null,
-        });
-        continue;
-      }
-    }
-    if (!raw) {
-      txs.push({
-        signature: item.signature,
-        finalized: item.confirmationStatus === "finalized",
-        failed: item.err !== null,
-        memos: [],
-        tokenDeltas: [],
-        slot: item.slot,
-        blockTime: item.blockTime ?? null,
-      });
-      continue;
-    }
-    const parsed = raw as unknown as JsonParsedTx;
-    txs.push({
-      signature: item.signature,
-      finalized: true,
-      failed: parsed.meta?.err != null,
-      memos: extractMemos(parsed),
-      tokenDeltas: tokenDeltasFromMeta(parsed),
-      slot: parsed.slot === undefined ? item.slot : BigInt(parsed.slot),
-      blockTime: parsed.blockTime ?? item.blockTime ?? null,
-    });
+    txs.push(await normalizeSignatureItem(rpc, item));
   }
   return txs;
+}
+
+/** Recent history for send-side memo idempotency (avoids full archive crawl). */
+export async function loadSendIdempotencyHistory(
+  rpc: SolanaRpc,
+  payer: string,
+): Promise<NormalizedTx[]> {
+  return loadNormalizedHistory(rpc, payer, { maxSignatures: 200 });
 }
