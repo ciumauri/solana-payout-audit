@@ -28,6 +28,7 @@ import {
 } from "./core/expiry.js";
 import { indexPayerMemoPayments } from "./core/onchain.js";
 import { Journal } from "./journal.js";
+import { FileLock } from "./lock.js";
 import {
   assertDevnetGenesis,
   createRpc,
@@ -251,6 +252,24 @@ export async function sendPayouts(options: {
 }): Promise<SendResult[]> {
   const rpc = createRpc(options.rpcUrl);
   await assertDevnetGenesis(rpc);
+  const lock = new FileLock(`${options.journalPath}.lock`);
+  lock.acquire();
+  try {
+    return await sendPayoutsLocked(rpc, options);
+  } finally {
+    lock.release();
+  }
+}
+
+async function sendPayoutsLocked(
+  rpc: SolanaRpc,
+  options: {
+    rows: PayoutRow[];
+    rpcUrl: string;
+    journalPath: string;
+    payer: KeyPairSigner;
+  },
+): Promise<SendResult[]> {
   const journal = new Journal(options.journalPath);
   // Uma consulta de histórico por rodada — idempotência sem depender do journal.
   const history = await loadNormalizedHistory(rpc, options.payer.address);

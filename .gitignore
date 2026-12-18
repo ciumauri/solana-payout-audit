@@ -9,6 +9,7 @@ payer.json
 id.json
 journal.jsonl
 *.journal.jsonl
+*.lock
 .env
 .env.*
 demo-output/
