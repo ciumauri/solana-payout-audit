@@ -91,14 +91,14 @@ describe("auditPayouts", () => {
     expect(report.rows[0]?.observedRecipient).toBe(bob);
   });
 
-  it("wrong_mint quando o crédito é de outro mint", () => {
+  it("wrong_mint quando o pagador debitou o mint da linha mas o crédito foi noutro mint", () => {
     const report = auditPayouts(
       [row],
       [
         tx({
           signature: "sig-mint",
           tokenDeltas: [
-            { owner: payer, mint: otherMint, delta: -100n },
+            { owner: payer, mint, delta: -100n },
             { owner: alice, mint: otherMint, delta: 100n },
           ],
         }),
