@@ -48,8 +48,11 @@ export type SendResult = {
     | "confirmed"
     | "pending"
     | "resent"
-    | "sent";
+    | "sent"
+    | "failed"
+    | "expired";
   signature: string | null;
+  error?: string;
 };
 
 export async function loadPayerFromEnv(): Promise<KeyPairSigner> {
@@ -179,82 +182,65 @@ async function sendFresh(
     signature: signed.signature,
     lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
   });
+
+  let broadcastError: unknown;
   try {
     await maybeTestPause(rpc, "after_intent");
     await broadcast(rpc, signed.transaction);
     await maybeTestPause(rpc, "after_send");
-    const resolution = await confirmSignature(
-      rpc,
-      signed.signature,
-      signed.lastValidBlockHeight,
-    );
-    if (resolution === "confirmed") {
-      journal.append("confirmed", {
-        runId: row.runId,
-        rowId: row.rowId,
-        signature: signed.signature,
-        lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
-      });
-      return {
-        runId: row.runId,
-        rowId: row.rowId,
-        action: resent ? "resent" : "sent",
-        signature: signed.signature,
-      };
-    }
-    if (resolution === "pending") {
-      return {
-        runId: row.runId,
-        rowId: row.rowId,
-        action: "pending",
-        signature: signed.signature,
-      };
-    }
-    journal.append(resolution === "failed" ? "failed" : "expired", {
-      runId: row.runId,
-      rowId: row.rowId,
-      signature: signed.signature,
-      lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
-      error: `broadcast resolution ${resolution}`,
-    });
-    throw new Error(`send não confirmou: ${resolution}`);
   } catch (error) {
-    const resolution = await confirmSignature(
-      rpc,
-      signed.signature,
-      signed.lastValidBlockHeight,
-    );
-    if (resolution === "confirmed") {
-      journal.append("confirmed", {
-        runId: row.runId,
-        rowId: row.rowId,
-        signature: signed.signature,
-        lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
-      });
-      return {
-        runId: row.runId,
-        rowId: row.rowId,
-        action: resent ? "resent" : "sent",
-        signature: signed.signature,
-      };
-    }
-    if (resolution === "pending") {
-      return {
-        runId: row.runId,
-        rowId: row.rowId,
-        action: "pending",
-        signature: signed.signature,
-      };
-    }
-    journal.append(resolution === "failed" ? "failed" : "expired", {
+    broadcastError = error;
+  }
+
+  const resolution = await confirmSignature(
+    rpc,
+    signed.signature,
+    signed.lastValidBlockHeight,
+  );
+  if (resolution === "confirmed") {
+    journal.append("confirmed", {
       runId: row.runId,
       rowId: row.rowId,
       signature: signed.signature,
       lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
-      error: error instanceof Error ? error.message : String(error),
     });
-    throw error;
+    return {
+      runId: row.runId,
+      rowId: row.rowId,
+      action: resent ? "resent" : "sent",
+      signature: signed.signature,
+    };
   }
+  if (resolution === "pending") {
+    return {
+      runId: row.runId,
+      rowId: row.rowId,
+      action: "pending",
+      signature: signed.signature,
+    };
+  }
+
+  const errorText =
+    broadcastError instanceof Error
+      ? broadcastError.message
+      : broadcastError != null
+        ? String(broadcastError)
+        : `broadcast resolution ${resolution}`;
+  // Grava expired/failed uma única vez — não relança para não derrubar a rodada.
+  journal.append(resolution === "failed" ? "failed" : "expired", {
+    runId: row.runId,
+    rowId: row.rowId,
+    signature: signed.signature,
+    lastValidBlockHeight: signed.lastValidBlockHeight.toString(),
+    error: errorText,
+  });
+  return {
+    runId: row.runId,
+    rowId: row.rowId,
+    action: resolution === "failed" ? "failed" : "expired",
+    signature: signed.signature,
+    error: errorText,
+  };
 }
 
 export async function sendPayouts(options: {
@@ -343,9 +329,31 @@ export async function sendPayouts(options: {
       continue;
     }
 
-    results.push(await sendFresh(rpc, journal, options.payer, row, Boolean(last)));
+    try {
+      results.push(await sendFresh(rpc, journal, options.payer, row, Boolean(last)));
+    } catch (error) {
+      // Falha inesperada (RPC, assinatura, etc.): registra e segue as demais linhas.
+      const message = error instanceof Error ? error.message : String(error);
+      results.push({
+        runId: row.runId,
+        rowId: row.rowId,
+        action: "failed",
+        signature: null,
+        error: message,
+      });
+    }
     // Pausa curta entre linhas no RPC público (evita 429 em rajada).
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
   return results;
+}
+
+/** Linhas que ainda não estão pagas / confirmadas nesta rodada. */
+export function unpaidResults(results: SendResult[]): SendResult[] {
+  return results.filter(
+    (result) =>
+      result.action === "pending" ||
+      result.action === "failed" ||
+      result.action === "expired",
+  );
 }

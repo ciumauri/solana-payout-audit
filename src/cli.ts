@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { parsePayoutCsv } from "./csv.js";
 import { formatAuditTable, runAudit } from "./audit-cmd.js";
-import { loadPayerFromEnv, sendPayouts } from "./send.js";
+import { loadPayerFromEnv, sendPayouts, unpaidResults } from "./send.js";
 
 function usage(): never {
   console.error(`uso:
@@ -46,11 +46,17 @@ async function main(): Promise<void> {
     });
     for (const result of results) {
       console.log(
-        `${result.runId}/${result.rowId}\t${result.action}\t${result.signature ?? "-"}`,
+        `${result.runId}/${result.rowId}\t${result.action}\t${result.signature ?? "-"}${
+          result.error ? `\t${result.error}` : ""
+        }`,
       );
     }
-    if (results.some((result) => result.action === "pending")) {
-      process.exitCode = 3;
+    const unpaid = unpaidResults(results);
+    if (unpaid.length > 0) {
+      console.error(
+        `linhas não pagas: ${unpaid.map((r) => `${r.runId}/${r.rowId}:${r.action}`).join(", ")}`,
+      );
+      process.exitCode = unpaid.some((r) => r.action === "pending") ? 3 : 1;
     }
     return;
   }
