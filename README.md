@@ -49,25 +49,25 @@ Valores sempre em unidades-base inteiras (`BigInt`). Endereço inválido, valor 
 
 Antes de assinar, o journal grava `intent` com a assinatura e o `lastValidBlockHeight` do `getLatestBlockhash`. Se o processo morrer e o `send` voltar a ver um `intent` aberto, ele **não** reenvia: lê a altura finalizada **antes** do status da assinatura; se finalizada, grava `confirmed`; se não encontrada, só declara `expired` quando a altura for maior que `lastValidBlockHeight + margem` (padrão **32** blocos, `SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS`) **e** houver **duas** observações seguidas “não encontrada” (intervalo entre leituras). Fora disso a linha fica `pending`. Motivo: RPC público é um conjunto de nós; um atraso cruzado de altura/status poderia reenviar cedo demais. Sem journal, o `send` ainda consulta o histórico do pagador por memo + débito antes de montar um envio novo.
 
-### Demonstração (devnet pública, 2026-12-17)
+### Demonstração (devnet pública, 2026-12-18)
 
 ```text
 payer BncKHQ8JMuHxchUgmtB5useUSKyLGN9RWA7aVSBwyMsV
-mint CiQaiVsfZ63QC4ZN1C6SEqv1fJiCXBoU396sL3mjAN4H
+mint 843ot39wzEWb6z7sx1oBdoppUa6g9dofiTZD8NwFuCyY
 csv demo-output/payouts.csv
-demo-1797539953180/r1 sent https://explorer.solana.com/tx/28GpsqbtDBEeFTm8zeCH1aeEkGmXJuRg3sPB4pKGPcWEVKyeXt5qHvm7renixdbNcMKHoZX4sSnUqY7E4XVig6Yf?cluster=devnet
-demo-1797539953180/r2 sent https://explorer.solana.com/tx/2nTGV9YMyBAPnhtdf9VCbGbEiik8TSRbBipYyhbyFze2JFD75KDaudWRJh7Z19masB1JHJUxZXcy3uxus5CbMsJ6?cluster=devnet
-demo-1797539953180/r3 sent https://explorer.solana.com/tx/4cGX9YKeVTbqkzG65GgHBvzD1FR5dvqBPc3SvH4iVtQ1oNBhUpypbJmibNhMxYGFobrZF3tijk9q2wF9eQKTJ6j7?cluster=devnet
+demo-1797603423946/r1	sent	https://explorer.solana.com/tx/4nPHycCQ93HgZMYvU8wDdLHm2NtDKtNWQGyVKKom5juYt6boJRryQJvhaYWb8jwu8nzfPZ3meTmZC7yNeWEvefbB?cluster=devnet
+demo-1797603423946/r2	sent	https://explorer.solana.com/tx/2YhjFMdRf8yYfUjMQZCTw2Gef75mAkLkqCkcpTTub6QebjAQpvh556pZfqZa86i1wdBo2BtDs3iN7j7R12xZ3mT6?cluster=devnet
+demo-1797603423946/r3	sent	https://explorer.solana.com/tx/h71r18kAxHLQw2pb2Q3qD9LaUXPdC7DmKJxF8E72gdQa5MvikMQSs4SU8f52fzodZVAH8PMxvBTuS9Wmjcrjs5M?cluster=devnet
 payer	BncKHQ8JMuHxchUgmtB5useUSKyLGN9RWA7aVSBwyMsV
 run_id	row_id	status	signatures	expected	observed
-demo-1797539953180	r1	paid_once	28GpsqbtDBEeFTm8zeCH1aeEkGmXJuRg3sPB4pKGPcWEVKyeXt5qHvm7renixdbNcMKHoZX4sSnUqY7E4XVig6Yf	100000	100000
-demo-1797539953180	r2	paid_once	2nTGV9YMyBAPnhtdf9VCbGbEiik8TSRbBipYyhbyFze2JFD75KDaudWRJh7Z19masB1JHJUxZXcy3uxus5CbMsJ6	200000	200000
-demo-1797539953180	r3	paid_once	4cGX9YKeVTbqkzG65GgHBvzD1FR5dvqBPc3SvH4iVtQ1oNBhUpypbJmibNhMxYGFobrZF3tijk9q2wF9eQKTJ6j7	300000	300000
+demo-1797603423946	r1	paid_once	4nPHycCQ93HgZMYvU8wDdLHm2NtDKtNWQGyVKKom5juYt6boJRryQJvhaYWb8jwu8nzfPZ3meTmZC7yNeWEvefbB	100000	100000
+demo-1797603423946	r2	paid_once	2YhjFMdRf8yYfUjMQZCTw2Gef75mAkLkqCkcpTTub6QebjAQpvh556pZfqZa86i1wdBo2BtDs3iN7j7R12xZ3mT6	200000	200000
+demo-1797603423946	r3	paid_once	h71r18kAxHLQw2pb2Q3qD9LaUXPdC7DmKJxF8E72gdQa5MvikMQSs4SU8f52fzodZVAH8PMxvBTuS9Wmjcrjs5M	300000	300000
 extras: none
 ok	true
 ```
 
-### Ensaio: queda com intent aberto (devnet pública, 2026-12-17)
+### Ensaio: queda com intent aberto (devnet pública, 2026-12-18)
 
 CSV de 20 linhas; `kill -9` no instante em que o journal tem `intent` sem `confirmed`; resume até zerar pendentes; `audit`. Pausas de teste (só em devnet) abrem a janela:
 
@@ -80,37 +80,33 @@ Recusadas se o RPC não for a devnet pública (`assertDevnetGenesis`). Uso: `PAY
 
 ```text
 --- journal at crash ---
-{"ts":"2026-12-17T21:13:26.288Z","event":"intent","runId":"before_send-1797542005005","rowId":"1","signature":"KHB6ZSzxjY1JuqWjy1dqR4uyEHsuZm7uLNN6Ydex5zQtY9jgbbBYpznSC5qgyytAyqgC3zggbViHfMBRfr3Djge","lastValidBlockHeight":"521182824"}
+{"ts":"2026-12-18T15:01:44.245Z","event":"intent","runId":"before_send-1797606030651","rowId":"1","signature":"3dZtP1ddfJYVEz3PWStrH32r3CRqzPe8bXrRY9HjnF8X4MuW9J7fL6Gbdu4B1gFZgc3S7zzV8YH4GursF73zsge6","lastValidBlockHeight":"521446760"}
 open_intents=1
-confirmed_at_crash=0
---- open-row decisions ---
-row 1: first non-skip action=resent sig=4uMvY8a9WiWhe9DdaYUnH8yt7Usip1yZ3EK53tUdevAyBvKGJ2QtX2nqKGZtTxMA95Ehv8eou87zxssRTsE9QBJM roundMs=85250
-resume_total_ms=85342
+--- open-row decision ---
+row 1: action=resent sig=2wbvB7C1Zpd3C1LnxEB8mynFgZFUoJsSy5Cq2pSX7koMK2PVu7kX7hTT9URXuYh6CR28VY5qqjcKNHm2XjNnxXfp roundMs=131678
 round_1=1:resent,2:sent,…,20:sent
 --- audit ---
 20× paid_once · extras: none · ok true
 PASS before_send
 ```
 
-Decisão na linha aberta: assinatura do intent **não** estava na rede e o blockhash já tinha expirado → `expired` + **reenvio com transação nova** (`resent`). Sem duplicata.
+Decisão: intent **não** estava na rede; blockhash (+ margem) expirou → `expired` + **reenvio** (`resent`). Sem duplicata.
 
 #### Corte B — depois do envio (`PAUSE_AFTER_SEND=7000`)
 
 ```text
 --- journal at crash ---
-{"ts":"2026-12-17T21:18:55.750Z","event":"intent","runId":"after_send-1797542334384","rowId":"1","signature":"4wwTn9x9d39rzCV4xNPYWBnyBZvvsm1EksZuHYt1skcPoVJjZSsr11YzXU5KwzCRArMjziuZayaVbVCjN8hoX1Am","lastValidBlockHeight":"521184170"}
+{"ts":"2026-12-18T14:51:01.362Z","event":"intent","runId":"after_send-1797605389207","rowId":"1","signature":"4qq1FoByLXSsfgGvMJqyUzfvh1spM7yGiYbBkrgFfHX3P5ULDZKVS4qANfjj6VneGuczsvBtLkHD9hT8jPUQ43Zv","lastValidBlockHeight":"521444131"}
 open_intents=1
-confirmed_at_crash=0
---- open-row decisions ---
-row 1: first non-skip action=confirmed sig=4wwTn9x9d39rzCV4xNPYWBnyBZvvsm1EksZuHYt1skcPoVJjZSsr11YzXU5KwzCRArMjziuZayaVbVCjN8hoX1Am roundMs=49162
-resume_total_ms=49163
+--- open-row decision ---
+row 1: action=confirmed sig=4qq1FoByLXSsfgGvMJqyUzfvh1spM7yGiYbBkrgFfHX3P5ULDZKVS4qANfjj6VneGuczsvBtLkHD9hT8jPUQ43Zv roundMs=129187
 round_1=1:confirmed,2:sent,…,20:sent
 --- audit ---
 20× paid_once · extras: none · ok true
 PASS after_send
 ```
 
-Decisão na linha aberta: mesma assinatura **encontrada e finalizada** on-chain → journal `confirmed` **sem reenviar**.
+Decisão: mesma assinatura **encontrada e finalizada** → `confirmed` **sem reenviar**.
 
 ### Limitações
 

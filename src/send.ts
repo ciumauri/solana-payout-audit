@@ -272,7 +272,9 @@ async function sendPayoutsLocked(
 ): Promise<SendResult[]> {
   const journal = new Journal(options.journalPath);
   // Uma consulta de histórico por rodada — idempotência sem depender do journal.
+  console.error("[send] carregando histórico recente para idempotência…");
   const history = await loadSendIdempotencyHistory(rpc, options.payer.address);
+  console.error(`[send] histórico ${history.length} txs`);
   const onChainByMemo = indexPayerMemoPayments(
     history,
     options.rows,

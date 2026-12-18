@@ -430,5 +430,5 @@ export async function loadSendIdempotencyHistory(
   rpc: SolanaRpc,
   payer: string,
 ): Promise<NormalizedTx[]> {
-  return loadNormalizedHistory(rpc, payer, { maxSignatures: 200 });
+  return loadNormalizedHistory(rpc, payer, { maxSignatures: 40 });
 }
