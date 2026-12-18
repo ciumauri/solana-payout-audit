@@ -38,6 +38,7 @@ export class FileLock {
         }
         throw new Error(
           `outra instância já está rodando (lock ${this.path}) — encerre a outra instância antes de subir esta`,
+          { cause: error },
         );
       }
     }
