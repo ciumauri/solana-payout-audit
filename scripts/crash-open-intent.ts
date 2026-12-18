@@ -1,5 +1,5 @@
 /**
- * Live open-intent crash drills on public:net.
+ * Live open-intent crash drills on public devnet.
  *
  * Cut A — kill after journal `intent`, before broadcast
  *   (SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS)

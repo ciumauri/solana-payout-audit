@@ -1,5 +1,5 @@
 /**
- * Live crash-resume drill on public:net.
+ * Live crash-resume drill on public devnet.
  * Starts send on a 20-row CSV, kill -9 after the first journal `confirmed`,
  * snapshots the journal, resumes send, then audits.
  */

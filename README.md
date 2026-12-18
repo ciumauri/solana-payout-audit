@@ -47,7 +47,7 @@ Valores sempre em unidades-base inteiras (`BigInt`). Endereço inválido, valor 
 
 ### Regra de expiração
 
-Antes de assinar, o journal grava `intent` com a assinatura e o `lastValidBlockHeight` do `getLatestBlockhash`. Se o processo morrer e o `send` voltar a ver um `intent` aberto, ele **não** reenvia: consulta o status da assinatura; se finalizada, grava `confirmed`; se não encontrada e `getBlockHeight() > lastValidBlockHeight`, grava `expired` e só então monta uma transação nova; se não encontrada e o blockhash ainda vale, a linha fica pendente. Assim, rodar `send` duas vezes no mesmo CSV (ou matar no meio e rodar de novo) não paga ninguém duas vezes.
+Antes de assinar, o journal grava `intent` com a assinatura e o `lastValidBlockHeight` do `getLatestBlockhash`. Se o processo morrer e o `send` voltar a ver um `intent` aberto, ele **não** reenvia: lê a altura finalizada **antes** do status da assinatura; se finalizada, grava `confirmed`; se não encontrada, só declara `expired` quando a altura for maior que `lastValidBlockHeight + margem` (padrão **32** blocos, `SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS`) **e** houver **duas** observações seguidas “não encontrada” (intervalo entre leituras). Fora disso a linha fica `pending`. Motivo: RPC público é um conjunto de nós; um atraso cruzado de altura/status poderia reenviar cedo demais. Sem journal, o `send` ainda consulta o histórico do pagador por memo + débito antes de montar um envio novo.
 
 ### Demonstração (devnet pública, 2026-12-17)
 
@@ -69,12 +69,12 @@ ok	true
 
 ### Ensaio: queda com intent aberto (devnet pública, 2026-12-17)
 
-CSV de 20 linhas; `kill -9` no instante em que o journal tem `intent` sem `confirmed`; resume até zerar pendentes; `audit`. Pausas de teste (só:net) abrem a janela:
+CSV de 20 linhas; `kill -9` no instante em que o journal tem `intent` sem `confirmed`; resume até zerar pendentes; `audit`. Pausas de teste (só em devnet) abrem a janela:
 
 - `SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS` — após gravar `intent`, antes do broadcast
 - `SOLANA_PAYOUT_TEST_PAUSE_AFTER_SEND_MS` — após o broadcast, antes de gravar `confirmed`
 
-Recusadas se o RPC não for a:net pública (`assertDevnetGenesis`). Uso: `PAYER_KEYPAIR_PATH=… npm run crash-open-intent`.
+Recusadas se o RPC não for a devnet pública (`assertDevnetGenesis`). Uso: `PAYER_KEYPAIR_PATH=… npm run crash-open-intent`.
 
 #### Corte A — antes do envio (`PAUSE_AFTER_INTENT=7000`)
 
@@ -114,8 +114,9 @@ Decisão na linha aberta: mesma assinatura **encontrada e finalizada** on-chain 
 
 ### Limitações
 
-- Tokens com taxa de transferência (Token-2022 transfer fee): o crédito observado pode ser menor que o valor da instrução; a auditoria usa o delta de saldo.
-- Transações com mais de um pagamento: o matching é por memo; vários créditos na mesma tx não são modelados como linhas separadas além do memo.
+- Só o programa de token clássico (`TOKEN_PROGRAM` / SPL Token) é suportado no `send` — sem Token-2022 / transfer fee / extensions.
+- O memo on-chain é `"<run_id>/<row_id>"`; o CSV rejeita memo com mais de **566** bytes UTF-8 (`MAX_MEMO_BYTES`). Esse limite não é revalidado na montagem da instrução além do parse.
+- Transações com mais de um pagamento: o matching é por memo + débito do pagador; vários créditos na mesma tx não são modelados como linhas separadas além do memo.
 - Contas de token fechadas depois do pagamento: o histórico ainda conta se a tx finalizada existir; saldos atuais podem sumir.
 - RPC público com histórico incompleto: a auditoria só vê o que o nó devolve em `getSignaturesForAddress` / `getTransaction`.
 - Nonces duráveis: se usados, o blockhash não expira da mesma forma; este projeto não trata durable nonce e a regra de `expired` não se aplica a eles.
@@ -189,21 +190,23 @@ Amounts are always integer base units (`BigInt`). Invalid address, non-positive 
 
 ### Expiry rule
 
-Before signing, the journal writes `intent` with the signature and `lastValidBlockHeight` from `getLatestBlockhash`. If the process dies and `send` sees an open `intent`, it does **not** resend: it checks signature status; if finalized, writes `confirmed`; if not found and `getBlockHeight() > lastValidBlockHeight`, writes `expired` and only then builds a new transaction; if not found while the blockhash is still valid, the row stays pending. Running `send` twice on the same CSV (or crashing mid-run and retrying) does not double-pay.
+Before signing, the journal writes `intent` with the signature and `lastValidBlockHeight` from `getLatestBlockhash`. If the process dies and `send` sees an open `intent`, it does **not** resend: it reads finalized height **before** signature status; if finalized, writes `confirmed`; if not found, it only declares `expired` when height is greater than `lastValidBlockHeight + margin` (default **32** blocks, `SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS`) **and** two consecutive not-found observations agree. Otherwise the row stays `pending`. Without a journal, `send` still checks the payer's history for memo + payer debit before building a new send.
 
-### Demo (public:net, 2026-12-17)
+### Demo (public devnet, 2026-12-17)
 
-Same output and explorer links as in the Portuguese section above. Open-intent crash drills (kill -9 with journal `intent` and no `confirmed`; before-broadcast → `resent`; after-broadcast → `confirmed` without resend; both audit to 20× `paid_once`) are documented there, including test-only pause env vars refused off:net.
+Same output and explorer links as in the Portuguese section above. Open-intent crash drills (kill -9 with journal `intent` and no `confirmed`; before-broadcast → `resent`; after-broadcast → `confirmed` without resend; both audit to 20× `paid_once`) are documented there, including test-only pause env vars refused off devnet.
 
 ### Limitations
 
-- Transfer-fee tokens: observed credit can differ from the instruction amount; audit uses balance deltas.
-- Multi-payout transactions: matching is memo-based.
+- Classic SPL Token program only on `send` — no Token-2022 / transfer fees / extensions.
+- On-chain memo is `"<run_id>/<row_id>"`; CSV rejects memos over **566** UTF-8 bytes (`MAX_MEMO_BYTES`).
+- Multi-payout transactions: matching is memo + payer debit.
 - Token accounts closed after payment: finalized history still counts; live balances may vanish.
 - Incomplete public RPC history.
 - Durable nonces are untreated; the expiry rule does not apply to them.
 - No mainnet `send`.
 - Older local validators may lack Memo v4.
+
 
 ### Versions & docs consulted
 

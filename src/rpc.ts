@@ -114,7 +114,7 @@ export async function maybeTestPause(
     return;
   }
   await assertDevnetGenesis(rpc);
-  console.error(`[test-pause] ${envKey}=${ms} (somente:net)`);
+  console.error(`[test-pause] ${envKey}=${ms} (somente devnet)`);
   await sleep(ms);
 }
 

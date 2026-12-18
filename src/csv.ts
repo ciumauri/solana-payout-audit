@@ -3,6 +3,12 @@ import type { PayoutRow } from "./types.js";
 
 const HEADER = ["run_id", "row_id", "recipient", "mint", "amount_base_units"];
 
+/**
+ * Max UTF-8 byte length of on-chain memo `"<run_id>/<row_id>"`.
+ * Historical SPL Memo constraint (instruction data budget); we reject earlier.
+ */
+export const MAX_MEMO_BYTES = 566;
+
 export class CsvValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -84,6 +90,12 @@ export function parsePayoutCsv(text: string): PayoutRow[] {
       );
     }
     const key = `${runId}/${rowId}`;
+    const memoBytes = Buffer.byteLength(key, "utf8");
+    if (memoBytes > MAX_MEMO_BYTES) {
+      throw new CsvValidationError(
+        `linha ${lineNo}: memo "${key}" tem ${memoBytes} bytes (máx. ${MAX_MEMO_BYTES})`,
+      );
+    }
     if (seen.has(key)) {
       throw new CsvValidationError(`linha ${lineNo}: (run_id, row_id) repetido: ${key}`);
     }

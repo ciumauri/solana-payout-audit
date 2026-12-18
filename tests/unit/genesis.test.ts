@@ -14,7 +14,7 @@ function rpcWithGenesis(hash: string) {
 }
 
 describe("assertDevnetGenesis", () => {
-  it("aceita só a constante hardcoded da:net pública", async () => {
+  it("aceita só a constante hardcoded da devnet pública", async () => {
     await expect(assertDevnetGenesis(rpcWithGenesis(DEVNET_GENESIS_HASH))).resolves.toBe(
       DEVNET_GENESIS_HASH,
     );
@@ -45,7 +45,7 @@ describe("maybeTestPause", () => {
     delete process.env.SOLANA_PAYOUT_TEST_PAUSE_AFTER_SEND_MS;
   });
 
-  it("recusa pausa de teste fora da:net", async () => {
+  it("recusa pausa de teste fora da devnet", async () => {
     process.env.SOLANA_PAYOUT_TEST_PAUSE_AFTER_INTENT_MS = "10";
     const mainnet = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
     await expect(maybeTestPause(rpcWithGenesis(mainnet), "after_intent")).rejects.toThrow(

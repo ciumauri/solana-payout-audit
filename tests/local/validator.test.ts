@@ -1,11 +1,11 @@
 /**
- * Integração contra RPC com genesis da:net pública.
+ * Integração contra RPC com genesis da devnet pública.
  *
  * `send` exige DEVNET_GENESIS_HASH e não tem bypass. Um solana-test-validator
- * local tem outro genesis — estes testes são pulados fora da:net.
+ * local tem outro genesis — estes testes são pulados fora da devnet.
  *
  * Rode com `SOLANA_RPC_URL=https://api.devnet.solana.com npm run test:local`
- * e PAYER_KEYPAIR_PATH com SOL de:net (caro / rate-limit).
+ * e PAYER_KEYPAIR_PATH com SOL de devnet (caro / rate-limit).
  */
 import { generateKeyPairSigner } from "@solana/kit";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -30,11 +30,11 @@ async function isPublicDevnet(): Promise<boolean> {
 describe("devnet journal-less idempotency", () => {
   it("send → apaga journal → send de novo → audit paid_once sem duplicata", async () => {
     if (!(await isPublicDevnet())) {
-      console.warn("skip: RPC não é a:net pública");
+      console.warn("skip: RPC não é a devnet pública");
       return;
     }
     if (!process.env.PAYER_KEYPAIR_PATH) {
-      console.warn("skip: defina PAYER_KEYPAIR_PATH com SOL de:net");
+      console.warn("skip: defina PAYER_KEYPAIR_PATH com SOL de devnet");
       return;
     }
     mkdirSync(".local-validator", { recursive: true });

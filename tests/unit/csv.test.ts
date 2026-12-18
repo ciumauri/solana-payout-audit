@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CsvValidationError, parsePayoutCsv } from "../../src/csv.js";
+import { CsvValidationError, MAX_MEMO_BYTES, parsePayoutCsv } from "../../src/csv.js";
 
 const recipient = "7EqQdEULxWcraVx3mXKFjc84LhCkMGZCkRuDpvcMwJeK";
 const mint = "So11111111111111111111111111111111111111112";
@@ -34,5 +34,12 @@ describe("parsePayoutCsv", () => {
         ]),
       ),
     ).toThrow(/repetido/);
+  });
+
+  it("rejeita memo run_id/row_id acima do limite de bytes", () => {
+    const runId = "r".repeat(MAX_MEMO_BYTES);
+    expect(() => parsePayoutCsv(csv([`${runId},1,${recipient},${mint},1`]))).toThrow(
+      /máx/,
+    );
   });
 });
