@@ -47,7 +47,7 @@ Valores sempre em unidades-base inteiras (`BigInt`). Endereço inválido, valor 
 
 ### Regra de expiração
 
-Antes de assinar, o journal grava `intent` com a assinatura e o `lastValidBlockHeight` do `getLatestBlockhash`. Se o processo morrer e o `send` voltar a ver um `intent` aberto, ele **não** reenvia: lê a altura finalizada **antes** do status da assinatura; se finalizada, grava `confirmed`; se não encontrada, só declara `expired` quando a altura for maior que `lastValidBlockHeight + margem` (padrão **32** blocos, `SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS`) **e** houver **duas** observações seguidas “não encontrada” (intervalo entre leituras). Fora disso a linha fica `pending`. Motivo: RPC público é um conjunto de nós; um atraso cruzado de altura/status poderia reenviar cedo demais. Sem journal, o `send` ainda consulta o histórico do pagador por memo + débito antes de montar um envio novo.
+Antes de assinar, o journal grava `intent` com a assinatura e o `lastValidBlockHeight` do `getLatestBlockhash`. Se o processo morrer e o `send` voltar a ver um `intent` aberto, ele **não** reenvia: lê a altura finalizada **antes** do status da assinatura; se finalizada, grava `confirmed`; se não encontrada, só declara `expired` quando a altura for maior que `lastValidBlockHeight + margem` (padrão **32** blocos, `SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS`) **e** houver **duas** observações seguidas “não encontrada” (intervalo entre leituras). Fora disso a linha fica `pending`. Motivo: RPC público é um conjunto de nós; um atraso cruzado de altura/status poderia reenviar cedo demais. Sem journal, o `send` pagina o histórico do pagador por memo + débito até provar cada linha ou recusar se o teto impedir a prova (ver Limitações).
 
 ### Demonstração (devnet pública, 2026-12-18)
 
@@ -115,6 +115,7 @@ Decisão: mesma assinatura **encontrada e finalizada** → `confirmed` **sem ree
 - Transações com mais de um pagamento: o matching é por memo + débito do pagador; vários créditos na mesma tx não são modelados como linhas separadas além do memo.
 - Contas de token fechadas depois do pagamento: o histórico ainda conta se a tx finalizada existir; saldos atuais podem sumir.
 - RPC público com histórico incompleto: a auditoria só vê o que o nó devolve em `getSignaturesForAddress` / `getTransaction`.
+- Idempotência sem journal: o `send` pagina o histórico do pagador até achar o memo+débito de cada linha ainda não confirmada no journal, ou até o histórico acabar, ou até o teto `SOLANA_PAYOUT_SEND_HISTORY_CAP` (padrão **5000** assinaturas). Se o teto for atingido antes de provar as linhas restantes, ou se alguma `getTransaction` do trecho varrido não devolver o corpo, o `send` **recusa** enviá-las e sai com código ≠ 0 — falta de visibilidade não é tratada como “não pago”. Custo no pior caso: cerca de `ceil(N/1000)` chamadas `getSignaturesForAddress` mais até N `getTransaction` (N = teto); a varredura para cedo quando todas as linhas pendentes já foram encontradas. O ensaio local de 60 linhas usa **um** destinatário e 60 `row_id` (60 carteiras novas exigiriam ~0,12 SOL só em ATAs); o teto depende do número de linhas e assinaturas, não de carteiras distintas.
 - Nonces duráveis: se usados, o blockhash não expira da mesma forma; este projeto não trata durable nonce e a regra de `expired` não se aplica a eles.
 - `send` não roda em mainnet.
 - Validador local antigo pode não trazer Memo v4 (`Memo4c2pN8afCj…`); clone da devnet ou Agave recente com o programa presente.
@@ -186,7 +187,7 @@ Amounts are always integer base units (`BigInt`). Invalid address, non-positive 
 
 ### Expiry rule
 
-Before signing, the journal writes `intent` with the signature and `lastValidBlockHeight` from `getLatestBlockhash`. If the process dies and `send` sees an open `intent`, it does **not** resend: it reads finalized height **before** signature status; if finalized, writes `confirmed`; if not found, it only declares `expired` when height is greater than `lastValidBlockHeight + margin` (default **32** blocks, `SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS`) **and** two consecutive not-found observations agree. Otherwise the row stays `pending`. Without a journal, `send` still checks the payer's history for memo + payer debit before building a new send.
+Before signing, the journal writes `intent` with the signature and `lastValidBlockHeight` from `getLatestBlockhash`. If the process dies and `send` sees an open `intent`, it does **not** resend: it reads finalized height **before** signature status; if finalized, writes `confirmed`; if not found, it only declares `expired` when height is greater than `lastValidBlockHeight + margin` (default **32** blocks, `SOLANA_PAYOUT_EXPIRY_MARGIN_BLOCKS`) **and** two consecutive not-found observations agree. Otherwise the row stays `pending`. Without a journal, `send` pages payer history for memo + payer debit until each row is proven, or refuses if the history cap prevents proof (see Limitations).
 
 ### Demo (public devnet, 2026-12-17)
 
@@ -199,6 +200,7 @@ Same output and explorer links as in the Portuguese section above. Open-intent c
 - Multi-payout transactions: matching is memo + payer debit.
 - Token accounts closed after payment: finalized history still counts; live balances may vanish.
 - Incomplete public RPC history.
+- Journal-less idempotency pages payer history until every unconfirmed CSV memo is found, history ends, or `SOLANA_PAYOUT_SEND_HISTORY_CAP` (default 5000) is hit. Hitting the cap without proof, or failing to load a scanned transaction body, refuses those sends (non-zero exit). Worst-case RPC cost: ~`ceil(cap/1000)` signature pages plus up to `cap` `getTransaction` calls; scan stops early when all pending rows are found. The local 60-row drill uses **one** recipient and 60 `row_id`s (60 new wallets would cost ~0.12 SOL in ATAs alone); the cap depends on row/signature count, not distinct wallets.
 - Durable nonces are untreated; the expiry rule does not apply to them.
 - No mainnet `send`.
 - Older local validators may lack Memo v4.

@@ -20,6 +20,8 @@ export type NormalizedTx = {
   tokenDeltas: TokenDelta[];
   slot: bigint | null;
   blockTime: number | null;
+  /** True when getTransaction returned nothing; send must not treat as unpaid. */
+  unavailable?: boolean;
 };
 
 export type AuditStatus =

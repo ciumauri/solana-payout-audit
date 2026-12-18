@@ -26,19 +26,23 @@ import {
   DEFAULT_EXPIRY_MARGIN_BLOCKS,
   resolveIntent,
 } from "./core/expiry.js";
-import { indexPayerMemoPayments } from "./core/onchain.js";
+import {
+  planJournalLessSend,
+  scanHistoryForMemoPayments,
+  sendHistoryCap,
+} from "./core/onchain.js";
 import { Journal } from "./journal.js";
 import { FileLock } from "./lock.js";
 import {
   assertDevnetGenesis,
   createRpc,
-  loadSendIdempotencyHistory,
   maybeTestPause,
+  rpcHistoryLoader,
   observeSignature,
   withBackoff,
   type SolanaRpc,
 } from "./rpc.js";
-import type { PayoutRow } from "./types.js";
+import type { NormalizedTx, PayoutRow } from "./types.js";
 
 export type SendResult = {
   runId: string;
@@ -271,18 +275,12 @@ async function sendPayoutsLocked(
   },
 ): Promise<SendResult[]> {
   const journal = new Journal(options.journalPath);
-  // Uma consulta de histórico por rodada — idempotência sem depender do journal.
-  console.error("[send] carregando histórico recente para idempotência…");
-  const history = await loadSendIdempotencyHistory(rpc, options.payer.address);
-  console.error(`[send] histórico ${history.length} txs`);
-  const onChainByMemo = indexPayerMemoPayments(
-    history,
-    options.rows,
-    options.payer.address,
-  );
   const results: SendResult[] = [];
+  const needingProof: PayoutRow[] = [];
+  const lastByKey = new Map<string, ReturnType<Journal["lastFor"]>>();
 
   for (const row of options.rows) {
+    const key = `${row.runId}/${row.rowId}`;
     let last = journal.lastFor(row.runId, row.rowId);
     if (last?.event === "confirmed") {
       results.push({
@@ -331,7 +329,30 @@ async function sendPayoutsLocked(
       last = journal.lastFor(row.runId, row.rowId);
     }
 
-    // Sem confirmed no journal: a rede é a fonte de verdade (memo + débito do pagador).
+    lastByKey.set(key, last);
+    needingProof.push(row);
+  }
+
+  let onChainByMemo = new Map<string, NormalizedTx>();
+  if (needingProof.length > 0) {
+    const cap = sendHistoryCap();
+    console.error(
+      `[send] varrendo histórico do pagador (teto ${cap} assinaturas)…`,
+    );
+    const scan = await scanHistoryForMemoPayments(
+      rpcHistoryLoader(rpc, options.payer.address),
+      needingProof,
+      options.payer.address,
+      cap,
+    );
+    console.error(
+      `[send] histórico ${scan.signaturesSeen} assinaturas; encontrados ${scan.found.size}/${needingProof.length}; exhausted=${scan.exhausted} hitCap=${scan.hitCap}`,
+    );
+    onChainByMemo = planJournalLessSend(scan, needingProof, cap);
+  }
+
+  for (const row of needingProof) {
+    const last = lastByKey.get(`${row.runId}/${row.rowId}`);
     const memo = memoFor(row);
     const existing = onChainByMemo.get(memo);
     if (existing) {
@@ -353,7 +374,6 @@ async function sendPayoutsLocked(
     try {
       results.push(await sendFresh(rpc, journal, options.payer, row, Boolean(last)));
     } catch (error) {
-      // Falha inesperada (RPC, assinatura, etc.): registra e segue as demais linhas.
       const message = error instanceof Error ? error.message : String(error);
       results.push({
         runId: row.runId,
@@ -363,9 +383,15 @@ async function sendPayoutsLocked(
         error: message,
       });
     }
-    // Pausa curta entre linhas no RPC público (evita 429 em rajada).
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
+
+  // Preserve CSV order in CLI output.
+  const order = new Map(options.rows.map((row, index) => [`${row.runId}/${row.rowId}`, index]));
+  results.sort(
+    (a, b) =>
+      (order.get(`${a.runId}/${a.rowId}`) ?? 0) - (order.get(`${b.runId}/${b.rowId}`) ?? 0),
+  );
   return results;
 }
 

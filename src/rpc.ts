@@ -1,5 +1,6 @@
 import { createSolanaRpc, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { SUPPORTED_MEMO_PROGRAM_ADDRESSES } from "@solana-program/memo";
+import type { HistoryLoader } from "./core/onchain.js";
 import type { NormalizedTx, SignatureObservation, TokenDelta } from "./types.js";
 
 export const OFFICIAL_DEVNET_RPC = "https://api.devnet.solana.com";
@@ -349,6 +350,7 @@ async function normalizeSignatureItem(
       tokenDeltas: [],
       slot: item.slot,
       blockTime: item.blockTime ?? null,
+      unavailable: true,
     };
   }
   const parsed = raw as unknown as JsonParsedTx;
@@ -421,14 +423,35 @@ export async function loadNormalizedHistory(
       continue;
     }
     txs.push(await normalizeSignatureItem(rpc, item));
+    await new Promise((resolve) => setTimeout(resolve, 80));
   }
   return txs;
 }
 
-/** Recent history for send-side memo idempotency (avoids full archive crawl). */
-export async function loadSendIdempotencyHistory(
-  rpc: SolanaRpc,
-  payer: string,
-): Promise<NormalizedTx[]> {
-  return loadNormalizedHistory(rpc, payer, { maxSignatures: 40 });
+export function rpcHistoryLoader(rpc: SolanaRpc, payer: string): HistoryLoader {
+  return {
+    async loadPage(before, limit) {
+      const page = await withBackoff(() =>
+        rpc
+          .getSignaturesForAddress(payer as never, {
+            commitment: "confirmed",
+            limit,
+            ...(before ? { before: before as never } : {}),
+          })
+          .send(),
+      );
+      return page.map((item) => ({
+        signature: String(item.signature),
+        confirmationStatus: item.confirmationStatus ?? null,
+        err: item.err,
+        slot: BigInt(item.slot),
+        blockTime: item.blockTime === undefined ? null : Number(item.blockTime),
+      }));
+    },
+    async loadTx(item) {
+      const tx = await normalizeSignatureItem(rpc, item);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return tx;
+    },
+  };
 }
