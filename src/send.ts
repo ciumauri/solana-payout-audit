@@ -23,10 +23,12 @@ import {
 } from "@solana-program/token";
 import { memoFor } from "./csv.js";
 import { resolveIntent } from "./core/expiry.js";
+import { indexPayerMemoPayments } from "./core/onchain.js";
 import { Journal } from "./journal.js";
 import {
   assertDevnetGenesis,
   createRpc,
+  loadNormalizedHistory,
   maybeTestPause,
   observeSignature,
   withBackoff,
@@ -37,7 +39,13 @@ import type { PayoutRow } from "./types.js";
 export type SendResult = {
   runId: string;
   rowId: string;
-  action: "skipped_confirmed" | "confirmed" | "pending" | "resent" | "sent";
+  action:
+    | "skipped_confirmed"
+    | "skipped_on_chain"
+    | "confirmed"
+    | "pending"
+    | "resent"
+    | "sent";
   signature: string | null;
 };
 
@@ -232,10 +240,17 @@ export async function sendPayouts(options: {
   const rpc = createRpc(options.rpcUrl);
   await assertDevnetGenesis(rpc);
   const journal = new Journal(options.journalPath);
+  // Uma consulta de histórico por rodada — idempotência sem depender do journal.
+  const history = await loadNormalizedHistory(rpc, options.payer.address);
+  const onChainByMemo = indexPayerMemoPayments(
+    history,
+    options.rows,
+    options.payer.address,
+  );
   const results: SendResult[] = [];
 
   for (const row of options.rows) {
-    const last = journal.lastFor(row.runId, row.rowId);
+    let last = journal.lastFor(row.runId, row.rowId);
     if (last?.event === "confirmed") {
       results.push({
         runId: row.runId,
@@ -280,6 +295,26 @@ export async function sendPayouts(options: {
         lastValidBlockHeight: last.lastValidBlockHeight,
         ...(resolution === "failed" ? { error: "transaction failed" } : {}),
       });
+      last = journal.lastFor(row.runId, row.rowId);
+    }
+
+    // Sem confirmed no journal: a rede é a fonte de verdade (memo + débito do pagador).
+    const memo = memoFor(row);
+    const existing = onChainByMemo.get(memo);
+    if (existing) {
+      journal.append("confirmed", {
+        runId: row.runId,
+        rowId: row.rowId,
+        signature: existing.signature,
+        lastValidBlockHeight: existing.slot?.toString() ?? "0",
+      });
+      results.push({
+        runId: row.runId,
+        rowId: row.rowId,
+        action: "skipped_on_chain",
+        signature: existing.signature,
+      });
+      continue;
     }
 
     results.push(await sendFresh(rpc, journal, options.payer, row, Boolean(last)));
